@@ -1,22 +1,39 @@
 from datetime import datetime
 from secrets import choice
 from string import ascii_uppercase, digits
-from fastapi import Depends, FastAPI, status
+
+from fastapi import Depends, FastAPI, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
 from .database import get_db, init_db
 from .model import Shipment, ShipmentHistory
-from .schemas import ShipmentCreate, ShipmentResponse
+from .schemas import ShipmentCreate, ShipmentResponse, ShipmentStatusUpdate
 
-app = FastAPI(title="Cargo Tracking System API", version="1.0.0", description="Kargo gönderisi oluşturma ve takip API'si.")
+app = FastAPI(
+    title="Cargo Tracking System API",
+    version="1.0.0",
+    description="Kargo gönderisi oluşturma ve takip API'si.",
+)
+
+VALID_TRANSITIONS = {
+    "ACCEPTED": {"IN_TRANSIT", "CANCELLED"},
+    "IN_TRANSIT": {"OUT_FOR_DELIVERY", "CANCELLED"},
+    "OUT_FOR_DELIVERY": {"DELIVERED"},
+    "DELIVERED": set(),
+    "CANCELLED": set(),
+}
+
 
 @app.on_event("startup")
 def startup() -> None:
     init_db()
 
+
 def generate_tracking_code() -> str:
     suffix = "".join(choice(ascii_uppercase + digits) for _ in range(5))
     return f"TR-{datetime.utcnow():%Y%m}-{suffix}"
+
 
 def create_unique_tracking_code(db: Session) -> str:
     for _ in range(10):
@@ -25,9 +42,29 @@ def create_unique_tracking_code(db: Session) -> str:
             return code
     raise RuntimeError("Unable to generate a unique tracking code")
 
-@app.post("/shipments", response_model=ShipmentResponse, status_code=status.HTTP_201_CREATED, summary="Yeni gönderi oluştur")
+
+def get_shipment_or_404(tracking_code: str, db: Session) -> Shipment:
+    shipment = db.query(Shipment).filter(Shipment.tracking_code == tracking_code).first()
+    if shipment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shipment not found")
+    return shipment
+
+
+@app.post(
+    "/shipments",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Yeni gönderi oluştur",
+)
 def create_shipment(payload: ShipmentCreate, db: Session = Depends(get_db)) -> Shipment:
-    shipment = Shipment(tracking_code=create_unique_tracking_code(db), sender_name=payload.sender_name, receiver_name=payload.receiver_name, receiver_address=payload.receiver_address, weight_kg=payload.weight_kg, status="ACCEPTED")
+    shipment = Shipment(
+        tracking_code=create_unique_tracking_code(db),
+        sender_name=payload.sender_name,
+        receiver_name=payload.receiver_name,
+        receiver_address=payload.receiver_address,
+        weight_kg=payload.weight_kg,
+        status="ACCEPTED",
+    )
     shipment.history.append(ShipmentHistory(status="ACCEPTED", location="Origin"))
     db.add(shipment)
     try:
@@ -37,5 +74,49 @@ def create_shipment(payload: ShipmentCreate, db: Session = Depends(get_db)) -> S
         shipment.tracking_code = create_unique_tracking_code(db)
         db.add(shipment)
         db.commit()
+    db.refresh(shipment)
+    return shipment
+
+
+@app.get(
+    "/shipments/{tracking_code}",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Takip koduyla gönderi sorgula",
+)
+def get_shipment(tracking_code: str, db: Session = Depends(get_db)) -> Shipment:
+    return get_shipment_or_404(tracking_code, db)
+
+
+@app.patch(
+    "/shipments/{tracking_code}/status",
+    response_model=ShipmentResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Gönderi durumunu güncelle",
+)
+def update_shipment_status(
+    tracking_code: str,
+    payload: ShipmentStatusUpdate,
+    db: Session = Depends(get_db),
+) -> Shipment:
+    shipment = get_shipment_or_404(tracking_code, db)
+    next_status = payload.status.strip().upper()
+    allowed_statuses = VALID_TRANSITIONS.get(shipment.status, set())
+    if next_status not in VALID_TRANSITIONS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown shipment status: {next_status}",
+        )
+    if next_status not in allowed_statuses:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Invalid status transition: {shipment.status} -> {next_status}",
+        )
+
+    shipment.status = next_status
+    shipment.history.append(
+        ShipmentHistory(status=next_status, location=payload.location.strip())
+    )
+    db.commit()
     db.refresh(shipment)
     return shipment
