@@ -2,7 +2,7 @@ from datetime import datetime
 from secrets import choice
 from string import ascii_uppercase, digits
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,8 @@ VALID_TRANSITIONS = {
     "DELIVERED": set(),
     "CANCELLED": set(),
 }
+
+CANCELLABLE_STATUSES = {"ACCEPTED", "IN_TRANSIT"}
 
 
 @app.on_event("startup")
@@ -79,6 +81,28 @@ def create_shipment(payload: ShipmentCreate, db: Session = Depends(get_db)) -> S
 
 
 @app.get(
+    "/shipments",
+    response_model=list[ShipmentResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Gönderileri listele",
+)
+def list_shipments(
+    shipment_status: str | None = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+) -> list[Shipment]:
+    query = db.query(Shipment).order_by(Shipment.created_at.desc())
+    if shipment_status is not None:
+        normalized_status = shipment_status.strip().upper()
+        if normalized_status not in VALID_TRANSITIONS:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unknown shipment status: {normalized_status}",
+            )
+        query = query.filter(Shipment.status == normalized_status)
+    return query.all()
+
+
+@app.get(
     "/shipments/{tracking_code}",
     response_model=ShipmentResponse,
     status_code=status.HTTP_200_OK,
@@ -120,3 +144,20 @@ def update_shipment_status(
     db.commit()
     db.refresh(shipment)
     return shipment
+
+
+@app.delete(
+    "/shipments/{tracking_code}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Gönderiyi iptal et",
+)
+def cancel_shipment(tracking_code: str, db: Session = Depends(get_db)) -> Response:
+    shipment = get_shipment_or_404(tracking_code, db)
+    if shipment.status not in CANCELLABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Shipment cannot be cancelled after it is out for delivery",
+        )
+    db.delete(shipment)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
