@@ -1,14 +1,44 @@
-from datetime import datetime
+import json
+import logging
+import time
+from datetime import datetime, timezone
 from secrets import choice
 from string import ascii_uppercase, digits
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .database import get_db, init_db
 from .model import Shipment, ShipmentHistory
 from .schemas import ShipmentCreate, ShipmentResponse, ShipmentStatusUpdate
+
+
+class JsonFormatter(logging.Formatter):
+    """Format application logs as one structured JSON object per line."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        for field in ("request_id", "method", "path", "status_code", "duration_ms"):
+            value = getattr(record, field, None)
+            if value is not None:
+                payload[field] = value
+        return json.dumps(payload, ensure_ascii=False)
+
+
+logger = logging.getLogger("cargo_tracking.api")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter())
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+logger.propagate = False
 
 app = FastAPI(
     title="Cargo Tracking System API",
@@ -27,9 +57,43 @@ VALID_TRANSITIONS = {
 CANCELLABLE_STATUSES = {"ACCEPTED", "IN_TRANSIT"}
 
 
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID", str(uuid4()))
+    started_at = time.perf_counter()
+    response = None
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+        status_code = response.status_code if response is not None else 500
+        logger.info(
+            "request completed",
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": status_code,
+                "duration_ms": duration_ms,
+            },
+        )
+        if response is not None:
+            response.headers["X-Request-ID"] = request_id
+
+
 @app.on_event("startup")
 def startup() -> None:
     init_db()
+
+
+@app.get("/health", status_code=status.HTTP_200_OK, summary="Servis sağlık kontrolü")
+def health() -> dict[str, str]:
+    return {
+        "status": "ok",
+        "service": "cargo-tracking-system",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def generate_tracking_code() -> str:
