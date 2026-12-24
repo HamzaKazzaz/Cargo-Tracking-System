@@ -4,7 +4,8 @@ Bu dosya Cargo-Tracking-System projesinin final demosunu ve Git Repository, CI/C
 
 ## 1. Çalışan Uygulama Demosu
 
-- Canlı API: https://cargo-tracking-system-4u8m.onrender.com
+- Canlı web paneli: https://cargo-tracking-system-4u8m.onrender.com
+- API ana adresi: https://cargo-tracking-system-4u8m.onrender.com (HTTP 200)
 - Health endpoint: https://cargo-tracking-system-4u8m.onrender.com/health
 - Beklenen sonuç: HTTP 200 ve `status=ok`
 - OpenAPI dokümantasyonu: https://cargo-tracking-system-4u8m.onrender.com/docs
@@ -13,6 +14,8 @@ Bu dosya Cargo-Tracking-System projesinin final demosunu ve Git Repository, CI/C
 Örnek doğrulama:
 
 ```bash
+curl -i https://cargo-tracking-system-4u8m.onrender.com/
+# HTTP/2 200 (web dashboard)
 curl -i https://cargo-tracking-system-4u8m.onrender.com/health
 # HTTP/2 200
 # {"status":"ok","service":"cargo-tracking-system","timestamp":"..."}
@@ -65,7 +68,7 @@ Uygulama her HTTP isteği için stdout'a tek satırlık JSON log yazar. Log alan
 
 ## 7. Doğrulama Sonuçları
 
-- Pytest: `5 passed`
+- Pytest: `7 passed`
 - Canlı health check: `HTTP 200`
 - Canlı response: `{"status":"ok","service":"cargo-tracking-system"}`
 - Render loglarında uygulama başlangıcı, Uvicorn listener ve structured request logları görüldü.

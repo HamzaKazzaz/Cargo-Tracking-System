@@ -2,13 +2,16 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from secrets import choice
 from string import ascii_uppercase, digits
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.staticfiles import StaticFiles
 
 from .database import get_db, init_db
 from .model import Shipment, ShipmentHistory
@@ -45,6 +48,9 @@ app = FastAPI(
     version="1.0.0",
     description="Kargo gönderisi oluşturma ve takip API'si.",
 )
+
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 VALID_TRANSITIONS = {
     "ACCEPTED": {"IN_TRANSIT", "CANCELLED"},
@@ -85,6 +91,11 @@ async def request_logging_middleware(request: Request, call_next):
 @app.on_event("startup")
 def startup() -> None:
     init_db()
+
+
+@app.get("/", include_in_schema=False)
+def root() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health", status_code=status.HTTP_200_OK, summary="Servis sağlık kontrolü")

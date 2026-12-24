@@ -44,6 +44,29 @@ def payload(sender: str = "Ali Veli") -> dict[str, object]:
     }
 
 
+def test_root_serves_the_dashboard(client: TestClient) -> None:
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "NOVA" in response.text
+
+
+def test_dashboard_assets_are_served(client: TestClient) -> None:
+    response = client.get("/static/app.js")
+
+    assert response.status_code == 200
+    assert "fetchShipments" in response.text
+
+
+def test_health_endpoint_returns_ok(client: TestClient) -> None:
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["service"] == "cargo-tracking-system"
+
+
 def test_status_filter_returns_only_matching_shipments(client: TestClient) -> None:
     accepted = client.post("/shipments", json=payload("Accepted Sender")).json()
     transit = client.post("/shipments", json=payload("Transit Sender")).json()
