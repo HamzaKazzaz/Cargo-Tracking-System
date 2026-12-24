@@ -1,10 +1,13 @@
 from datetime import datetime
+from pathlib import Path
 from secrets import choice
 from string import ascii_uppercase, digits
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.staticfiles import StaticFiles
 
 from .database import get_db, init_db
 from .model import Shipment, ShipmentHistory
@@ -16,6 +19,9 @@ app = FastAPI(
     description="Kargo gönderisi oluşturma ve takip API'si.",
 )
 
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 VALID_TRANSITIONS = {
     "ACCEPTED": {"IN_TRANSIT", "CANCELLED"},
     "IN_TRANSIT": {"OUT_FOR_DELIVERY", "CANCELLED"},
@@ -25,6 +31,11 @@ VALID_TRANSITIONS = {
 }
 
 CANCELLABLE_STATUSES = {"ACCEPTED", "IN_TRANSIT"}
+
+
+@app.get("/", include_in_schema=False)
+def root() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.on_event("startup")
